@@ -122,15 +122,31 @@ class DiscussionTests(unittest.TestCase):
         self.assertEqual(result["calls"], 8)
         self.assertEqual(len(result["issue_threads"][0]["turns"]), 2)
 
+    def test_later_review_can_reference_prior_minor_issue(self):
+        def transport(m, s, p, e, t):
+            c = json.loads(p)
+            if "STAGE: review" in s:
+                minor = next((i for i in c["prior_issues"] if i["severity"] == "minor"), None)
+                if minor:
+                    return Reply(json.dumps({"issues": [{k: minor[k] for k in ("id", "title", "severity", "evidence", "fix")}]}))
+                if not c["prior_issues"]:
+                    return Reply(json.dumps({"issues": [
+                        {"title": "Missing acceptance test", "severity": "major", "evidence": "None given", "fix": "Add one"},
+                        {"title": "Wording", "severity": "minor", "evidence": "Awkward phrase", "fix": "Reword"}]}))
+            return mock_reply(s, p)
+        result = Engine(demo_models(), transport=transport).run("Question")
+        self.assertEqual(result["status"], "review_passed")
+        self.assertEqual(result["rounds"][1]["valid_reviews"], 2)
+
     def test_duplicate_review_issues_create_one_thread(self):
         result = Engine(demo_models()).run("Question")
         self.assertEqual(len(result["rounds"][0]["issues"]), 2)
         self.assertEqual(len(result["issue_threads"]), 1)
 
-    def test_unknown_turn_references_rejected(self):
-        with self.assertRaises(ValueError):
-            parse_turn(json.dumps({"position": "p", "argument": "a", "reply_to": ["fake"],
-                                  "evidence": [], "changes": [], "question": ""}), [])
+    def test_unknown_turn_references_dropped_and_progress_ids_rejected(self):
+        turn = parse_turn(json.dumps({"position": "p", "argument": "a", "reply_to": ["fake", "real"],
+                                      "evidence": [], "changes": [], "question": ""}), ["real"])
+        self.assertEqual(turn["reply_to"], ["real"])
         with self.assertRaises(ValueError):
             parse_assessment(assessment(ids=["fake"]).text, ["real"])
 

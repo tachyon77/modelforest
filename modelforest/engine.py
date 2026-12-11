@@ -261,11 +261,12 @@ class Engine(DebateMixin):
                        "issue_threads": self.thread_snapshot(), "original_proposals": self.original_proposals}
             reviews = self.parallel([(m, "review", context, "medium") for m in reviewers])
             found, valid_reviews = [], 0
+            known_ids = set(self.threads) | {i["id"] for r in history for i in r["issues"]}
             for reviewer, raw in zip(reviewers, reviews):
                 if raw is None:
                     continue
                 try:
-                    issues = parse_issues(raw, self.threads)
+                    issues = parse_issues(raw, known_ids)
                     found.extend([issue | {"reviewer": reviewer.name} for issue in issues])
                     valid_reviews += 1
                 except (ValueError, TypeError, KeyError):

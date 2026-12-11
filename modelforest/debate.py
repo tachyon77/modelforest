@@ -13,11 +13,12 @@ counterarguments to your last turn. Maintain or revise your position explicitly.
 defend a view just to perform a role, or agree to end the discussion. Give concise public
 arguments and checkable evidence, not private reasoning. Distinguish assumptions from facts.
 Return ONLY JSON with these fields:
-{"position":"your current position", "reply_to":["existing turn ID"],
+{"position":"your current position", "reply_to":["ID of an existing turn in thread"],
 "argument":"response to the specific claims", "evidence":["support or proposed test"],
 "changes":["what changed in your position and why"],
 "question":"missing user information, or empty string"}.
 Lists may be empty; position and argument must be nonempty. At most 8 items per list.
+reply_to may cite only turn IDs from thread; leave it empty when thread is empty.
 The whole thread is available; do not merely repeat your opening proposal.""",
     "assess": """Assess this issue discussion against the original question and the full
 thread. You are a facilitator, not a majority-vote judge. Compare the latest cycle to
@@ -69,8 +70,8 @@ def parse_turn(text, known_turns):
     data = parse_object(text)
     result = {k: string(data, k, required=k != "question") for k in ("position", "argument", "question")}
     result.update({k: strings(data, k) for k in ("reply_to", "evidence", "changes")})
-    if set(result["reply_to"]) - set(known_turns):
-        raise ValueError("Reply references an unknown turn")
+    # Models sometimes cite the issue ID or invent an ID; keep the argument, not the bad reference.
+    result["reply_to"] = [r for r in result["reply_to"] if r in known_turns]
     return result
 
 
