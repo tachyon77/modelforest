@@ -45,6 +45,7 @@
   ],
   "limits": {
     "max_rounds": null,
+    "stall_patience": 2,
     "max_calls": 24,
     "max_seconds": 600,
     "request_timeout": 120,

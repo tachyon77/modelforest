@@ -174,8 +174,29 @@ def mock_reply(system: str, prompt: str) -> Reply:
                 "Acceptance test: compare results blindly against a single-model baseline at equal spend.\n\n"
                 "Assumption: this is a local CLI. Validate that assumption with users.\n\n"
                 "This is canned demo output, not an answer generated for your question.")
-    elif "STAGE: respond" in system:
-        text = "Accept the critique: add a blind baseline comparison before claiming quality gains."
+    elif "STAGE: debate" in system:
+        context = json.loads(prompt)
+        thread = context["thread"]
+        arguments = [
+            "Use a single-model baseline to test whether the extra calls help.",
+            "Equal call counts do not control cost; compare under equal spending limits.",
+            "Blind the reviewers to avoid favoring the longer answer.",
+            "I accept the cost objection. Report quality at equal spend and latency separately.",
+            "Also track critical errors introduced during revision, not only preference.",
+            "Use the blinded comparison, equal-spend baseline, and critical-error count together.",
+        ]
+        text = json.dumps({"position": arguments[min(len(thread), 5)],
+                           "reply_to": [thread[-1]["id"]] if thread else [],
+                           "argument": arguments[min(len(thread), 5)],
+                           "evidence": [], "changes": [], "question": ""})
+    elif "STAGE: assess" in system:
+        context = json.loads(prompt)
+        ready = len(context["thread"]) >= 6
+        text = json.dumps({"status": "ready" if ready else "continue",
+                           "progress_turn_ids": context["current_cycle_ids"][:8],
+                           "rationale": "The exchange adds cost controls and independent quality checks.",
+                           "resolution": "Use blinded equal-spend comparison and critical-error counts." if ready else "",
+                           "question": ""})
     else:
         text = ("# Demonstration proposal\n\nUse a local CLI, provider adapters, "
                 "independent proposals and a bounded review loop. This is canned demo output.")

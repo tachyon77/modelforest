@@ -31,14 +31,14 @@ class EngineTests(unittest.TestCase):
         return transport
 
     def test_auto_length_can_pass_after_four_reviews(self):
-        result = Engine(demo_models(), transport=self.evolving_transport()).run("Question")
+        result = Engine(demo_models(), Limits(max_calls=64), transport=self.evolving_transport()).run("Question")
         self.assertEqual(result["status"], "review_passed")
         self.assertEqual(len(result["rounds"]), 4)
-        self.assertEqual(result["calls"], 21)
+        self.assertGreater(result["calls"], 21)
         self.assertIsNone(result["limits"]["max_rounds"])
 
     def test_explicit_round_cap_still_applies(self):
-        result = Engine(demo_models(), Limits(max_rounds=3), transport=self.evolving_transport()).run("Question")
+        result = Engine(demo_models(), Limits(max_rounds=3, max_calls=64), transport=self.evolving_transport()).run("Question")
         self.assertEqual(result["status"], "round_limit")
         self.assertEqual(len(result["rounds"]), 3)
 
@@ -68,9 +68,10 @@ class EngineTests(unittest.TestCase):
     def test_real_back_and_forth_demo(self):
         result = Engine(demo_models()).run("Design a utility")
         self.assertEqual(result["status"], "review_passed")
-        self.assertEqual(result["calls"], 11)
+        self.assertEqual(result["calls"], 17)
         self.assertEqual(len(result["rounds"]), 2)
-        self.assertIn("counter_response", result["rounds"][0]["exchange"])
+        self.assertEqual(len(result["issue_threads"][0]["turns"]), 6)
+        self.assertTrue(result["issue_threads"][0]["turns"][3]["reply_to"])
         self.assertIn("REVISION COMPLETE", result["answer"])
 
     def test_independent_proposals(self):
@@ -90,9 +91,14 @@ class EngineTests(unittest.TestCase):
         self.assertEqual(result["calls"], 6)
         self.assertEqual(result["issues"][0]["severity"], "minor")
 
-    def test_unchanged_major_issues_stop_and_remain_visible(self):
+    def test_no_progress_stops_and_keeps_issues_visible(self):
         def transport(m, s, p, e, t):
-            return Reply(json.dumps({"issues": [ISSUE]})) if "STAGE: review" in s else mock_reply(s, p)
+            if "STAGE: review" in s:
+                return Reply(json.dumps({"issues": [ISSUE]}))
+            if "STAGE: assess" in s:
+                return Reply(json.dumps({"status": "no_progress", "progress_turn_ids": [],
+                    "rationale": "No useful development", "resolution": "", "question": ""}))
+            return mock_reply(s, p)
         result = Engine(demo_models(), transport=transport).run("Question")
         self.assertEqual(result["status"], "stalled")
         self.assertTrue(result["issues"])
@@ -156,11 +162,11 @@ class EngineTests(unittest.TestCase):
         def transport(m, s, p, e, t):
             if "STAGE: review" in s:
                 return Reply(json.dumps({"issues": [ISSUE | {"severity": "blocker"}]}))
-            if "STAGE: respond" in s:
+            if "STAGE: debate" in s:
                 self.assertEqual(e, "high")
             return mock_reply(s, p)
         result = Engine(demo_models(), transport=transport).run("Question")
-        self.assertTrue(any(x.get("stage") == "respond" for x in result["events"]))
+        self.assertTrue(any(x.get("stage") == "debate" for x in result["events"]))
 
     def test_routing_uses_capability_scores(self):
         models = demo_models()

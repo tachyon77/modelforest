@@ -2,7 +2,7 @@
 
 A local, bring-your-own-API-key deliberation engine for software ideas and general questions.
 
-**Version 0.2: working prototype.** Includes a Python API, CLI, four HTTP adapter types, bounded debate, an offline demo, and tests. Native paid endpoints have not been exercised in this delivery. No claim is made that debate improves answer quality; that requires the evaluation described in `docs/DESIGN.md`.
+**Version 0.3: working prototype.** Includes a Python API, CLI, four HTTP adapter types, bounded debate, an offline demo, and tests. Native paid endpoints have not been exercised in this delivery. No claim is made that debate improves answer quality; that requires the evaluation described in `docs/DESIGN.md`.
 
 ## Quick start
 
@@ -14,7 +14,7 @@ Unzip this package and enter its `modelforest` directory. You can run it directl
 python -m modelforest run --demo --question "Design a multi-model brainstorming tool" --out demo-run
 ```
 
-The demo makes **no API calls** and needs no keys. It uses canned responses to demonstrate an objection, response, counter-response, revision, and successful re-review. It does not answer arbitrary questions. A successful demo makes 11 simulated calls across three simulated providers.
+The demo makes **no API calls** and needs no keys. It uses canned responses to demonstrate an issue discussed over six turns, a provisional resolution, revision, and successful re-review. It does not answer arbitrary questions. A successful demo makes 17 simulated calls across three simulated providers.
 
 Optional installation, inside a virtual environment:
 
@@ -60,11 +60,12 @@ python -m modelforest run --file question.md --max-rounds 3 --max-calls 24
 2. A synthesis model creates a common draft.
 3. Up to two reviewers from distinct provider groups identify concrete issues. Prefer reviewers other than the synthesis provider when possible.
 4. If only minor issues remain, stop. Keep those issues in the output.
-5. For major or blocking issues, a response model answers the objections. A model from another provider then evaluates that response and can challenge it.
-6. The synthesis model revises the draft. Reviewers inspect that new draft against the original question and prior issues.
-7. Repeat within the configured limits. Stop on a review pass, unchanged major issue IDs, a limit, or an essential failed stage.
+5. Open a persistent thread for each major/blocking issue. The original proposing models take turns. Every turn sees that model's opening proposal, latest position, all previous turns in that issue, and prior facilitator assessments. Models explicitly reference prior turn IDs and record changes in position.
+6. After each cycle (every participant has spoken once), a facilitator assesses progress. It can continue the exchange, propose a concrete resolution for revision, identify missing user input, or report no progress. Several cycles can occur before any draft revision.
+7. Continue while substantive arguments develop. Stop as stalled only after `stall_patience` consecutive cycles without accepted progress (default 2). Exact repeated argument/evidence/change text cannot count as progress merely because the facilitator labels it new. Unchanged issue IDs no longer stop discussion.
+8. Once active issues are ready for revision, the synthesizer receives the full threads and competing positions. Fresh reviewers receive the same discussions along with the revised draft. A facilitator's resolution alone never counts as a review pass.
 
-This is a bounded back-and-forth exchange, not only parallel answers followed by ranking. It is also not an all-to-all conversation: most of the useful diversity comes from the independent opening, and later calls focus on significant disagreements.
+Participants retain their own positions within each issue. A returning speaker can answer the counterarguments made since its last turn. Reopened issues retain their earlier history. Issues are processed sequentially, blockers first, and speakers take turns in deterministic provider order. This is an ongoing moderated discussion with structured turns, not unrestricted agent-selected turn taking.
 
 No execution tools or web retrieval are enabled. Model-written claims and citations are unverified. The tool records public answers and concise justifications; provider thinking blocks are excluded.
 
@@ -84,13 +85,13 @@ Adapters:
 
 Compatible endpoints vary. The adapter supports text-only Chat Completions with `max_tokens`, optional `reasoning_effort` or `reasoning`, and standard response/usage fields. Providers requiring different fields need an adapter extension. HTTP is allowed only for local loopback endpoints; remote endpoints require HTTPS. Redirects are rejected to avoid forwarding credentials.
 
-Set `scores` from 0 to 10 for `general`, `propose`, `synthesize`, `review`, and `respond`. A stage-specific score overrides `general`. Highest score wins; configured price breaks ties. Scores are your configuration, not measured model performance. With equal scores and prices, names break ties deterministically. There are no hard-coded claims that one brand is best at a task.
+Set `scores` from 0 to 10 for `general`, `propose`, `synthesize`, `review`, and `assess`. A stage-specific score overrides `general`. Highest score wins; configured price breaks ties. Scores are your configuration, not measured model performance. With equal scores and prices, names break ties deterministically. There are no hard-coded claims that one brand is best at a task.
 
-Example: give a strong architecture model `{"general": 6, "synthesize": 9}`, and a good critic `{"general": 6, "review": 9}`. You can use different models from one provider at different stages.
+Example: give a strong architecture model `{"general": 6, "synthesize": 9}`, and a good critic `{"general": 6, "review": 9}`. You can use different models from one provider for review, synthesis and assessment. Debate participants remain the original proposal models so positions stay attached to the same model. Old `respond` scores are accepted but no longer used.
 
 ## Reasoning profiles
 
-The controller requests medium effort for proposals, review, and ordinary objection responses. It requests high effort for synthesis, revision, and responses to blockers. This is an explicit rule-based policy, not a learned router or automatic model benchmark.
+The controller requests medium effort for proposals, review, assessment, and ordinary debate turns. It requests high effort for synthesis, revision, and debate turns on blockers. This is an explicit rule-based policy, not a learned router or automatic model benchmark.
 
 Each model's `profiles` maps a requested effort to native API fields. The template leaves profiles empty because support varies by model. An omitted profile sends no thinking setting and uses the provider's default. Events record whether a profile was applied. Low profiles are supported by the adapter interface but are not selected by the initial engine workflow.
 
@@ -130,7 +131,7 @@ The mapping intentionally need not be identical across providers. Older Gemini m
 
 ## Variable debate length
 
-The default is automatic length: `"max_rounds": null` in configuration. There is no required turn count and no default round ceiling. The engine stops when reviews find no major/blocking issues, when the same major issue IDs recur, when an essential stage fails, or when another resource limit applies.
+The default is automatic length: `"max_rounds": null` in configuration. There is no required turn count and no default round ceiling. The engine stops when reviews find no major/blocking issues, after consecutive cycles without accepted progress or when user input is required, when an essential stage fails, or when another resource limit applies.
 
 ```bash
 python -m modelforest run --file question.md --max-rounds auto
@@ -139,11 +140,13 @@ python -m modelforest run --file question.md --max-rounds 8
 
 `auto` also overrides a numeric ceiling in an existing config. A numeric value is a maximum, never a target. The 24-call default and time limit remain active in automatic mode; increase the call limit deliberately if you need a longer discussion. One review round can contain multiple API calls. The exchange inside each round remains structured, rather than free-form turn taking.
 
-The stall check currently compares issue IDs, not semantic progress. A repeated issue might still be improving, and a paraphrased issue might look new. Automatic length does not solve that limitation or establish answer quality.
+Progress is judged by a model and must reference current-cycle turns. Code rejects exact repetition as new progress, but semantic novelty is still a heuristic: paraphrases or a mistaken facilitator can mislead it. The facilitator may also be a participant's model; it is a separate call, not an independently validated judge. There are no external evidence checks.
+
+Set `"stall_patience": 3` in `limits` to allow three consecutive cycles without accepted progress. The default is 2. A cycle gives every participating provider a turn before assessment. A `needs_input` result returns the specific questions in both JSON and Markdown; answer them in a new run (interactive resume is not implemented).
 
 ## Limits and cost
 
-Defaults: automatic debate length (no review-round ceiling), 24 attempted API calls, a 600-second admission deadline, 120-second request timeout, 4 concurrent calls, and 100,000 prompt characters per request. Set `--max-rounds 3` to impose a ceiling of three reviews and two revisions. The engine can always stop earlier. Without failures, three providers and two reviewers use 6 calls if the first review passes, 11 after one revision, or 16 after two revisions.
+Defaults: automatic debate length (no review-round ceiling), 24 attempted API calls, a 600-second admission deadline, 120-second request timeout, 4 concurrent calls, and 100,000 prompt characters per request. Set `--max-rounds 3` to impose a ceiling of three reviews and two revisions. The engine can always stop earlier. With three providers and two reviewers, an initial review pass uses 6 calls. Each issue discussion cycle adds 4 calls (3 participants plus 1 assessment); revision and re-review add 3. The demo has two cycles on one issue and uses 17 calls. Several issues can exhaust 24 calls quickly; use `--max-calls 64` if appropriate for your budget.
 
 Every attempted call counts, including failed calls. There are no automatic retries. The deadline prevents starting new calls and bounds each socket timeout by the remaining time. It is **not a hard wall-clock process kill**: network reads and in-flight requests may outlast the deadline, and interruption does not guarantee cancellation of provider billing.
 
@@ -162,7 +165,7 @@ This is an **estimated reservation ceiling, not a guaranteed dollar cap**. Token
 Every run creates a new output directory and refuses to overwrite an existing one:
 
 - `answer.md`: current answer, unresolved review issues, status, warnings, and costs.
-- `result.json`: structured result, round history, exchanges, events, and limits.
+- `result.json`: structured result, original proposals, persistent issue threads, participant positions, assessments, questions, events, and limits (`schema_version: 2`).
 - `events.jsonl`: flushed after each event; preserves completed activity on interruption.
 
 There is no automatic resume yet. Local output can contain confidential question content. Run directories request owner-only POSIX permissions; Windows permissions depend on the local filesystem. API keys are read from environment variables and exact configured key values are redacted from recorded outputs. This is not general PII redaction.
@@ -171,11 +174,13 @@ There is no automatic resume yet. Local output can contain confidential question
 |---|---|
 | `review_passed` | Selected reviewers found no remaining major/blocking issue; not proof of correctness |
 | `review_passed_degraded` | Review passed, but some requested providers did not contribute |
-| `stalled` | Consecutive reviews retained the same major issue ID set; unresolved issues remain |
+| `stalled` | Consecutive discussion cycles added no accepted progress; unresolved issues remain |
+| `needs_input` | A decision needs missing user information; questions are returned |
+| `debate_incomplete` | A turn or assessment failed schema/reference validation |
 | `round_limit` | Review-round limit reached with unresolved issues |
 | `call_limit`, `time_limit`, `context_limit`, `estimated_budget_limit` | Resource admission stopped further work |
 | `review_incomplete` | A reviewer failed or returned invalid JSON; never counts as agreement |
-| `all_providers_failed`, `synthesis_failed`, `response_failed`, `challenge_failed`, `revision_failed` | Essential stage failed; inspect events and any partial result |
+| `all_providers_failed`, `synthesis_failed`, `debate_failed`, `assessment_failed`, `revision_failed` | Essential stage failed; inspect events and any partial result |
 
 Exit codes: 0 for a full review pass; 2 for partial/unresolved/degraded runs or a failed local check; 1 for configuration/I/O errors; 130 for interruption. A single-provider pass carries a diversity warning.
 
@@ -205,4 +210,4 @@ The selected product name is **ModelForest**, with domain **modelforest.ai**, re
 
 ## Migrating from the initial prototype
 
-The package, command, imports, and default config filename now use `modelforest`. Rename your existing config to `modelforest.json`, or pass its path using `--config`. Existing numeric `max_rounds` values remain valid; set the value to `null` or use `--max-rounds auto` to remove that ceiling. Output schemas and provider key environment variables are unchanged.
+The package, command, imports, and default config filename now use `modelforest`. Rename your existing config to `modelforest.json`, or pass its path using `--config`. Existing numeric `max_rounds` values remain valid; set the value to `null` or use `--max-rounds auto` to remove that ceiling. Provider key environment variables are unchanged. Version 0.3 adds `schema_version: 2`, `issue_threads`, `original_proposals`, and `questions`. The old `rounds[].exchange` field is replaced by issue threads and turn IDs. See [UPGRADING.md](docs/UPGRADING.md) for applying this update to a local checkout.

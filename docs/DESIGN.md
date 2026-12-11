@@ -1,6 +1,6 @@
 # ModelForest: product and framework design
 
-Version 0.2 — ModelForest naming and automatic debate length update.
+Version 0.3 — persistent issue discussions and progress-aware stopping.
 
 ## Product
 
@@ -35,11 +35,11 @@ The local-first distribution avoids a hosted key vault and central billing in ve
 
 ## Deliberation protocol
 
-The prototype selects one model per provider for independent proposals. It synthesizes a common draft, uses up to two distinct provider groups for reviews, and performs a response plus a cross-provider counter-response for material objections. The draft is revised, then reviewed again.
+The prototype selects one model per provider for independent proposals and keeps their authorship. After synthesis and review, each material issue gets a persistent thread. The same participants take turns, with their opening proposal, latest position and full issue history supplied on every call. A facilitator assesses the exchange after every participant has spoken. It continues while useful arguments develop, marks a concrete decision ready for revision, returns missing-user-information questions, or detects no progress. Revision and fresh review both receive all issue threads.
 
-Later rounds intentionally do not invoke all N providers. Requiring all providers on every exchange increases cost and input size while often adding repetition. The opening preserves the user's requirement that all registered provider groups contribute; any failure or budget exclusion is disclosed.
+Review uses at most two providers, but every successfully participating opening model gets a turn in each issue discussion cycle. This preserves position ownership and gives each participant an opportunity to answer counterarguments. It costs more than selecting two debaters; selective participation and relevance-based speaker scheduling remain future work. Limits are enforced before every call.
 
-Reviews use structured JSON with a stable title, severity, concrete evidence/consequence, and proposed remedy. Titles are normalized and hashed into issue IDs. This makes simple repetition detectable, but is not a semantic issue tracker: paraphrasing can evade matching and unchanged titles can conceal progress. Semantic matching, explicit issue resolution records, and evidence-linked adjudication are planned improvements.
+Reviews use structured JSON with a stable title, severity, concrete evidence/consequence, and proposed remedy. Titles are normalized and hashed into issue IDs. Reviewers can reuse explicit known IDs even when rewording a title. Unknown explicit IDs are rejected. Existing threads and positions survive reopening. Issue IDs are no longer used to detect stalled discussion. Automatic semantic merging of differently named issues remains future work.
 
 A final artifact includes the answer/design, assumptions, meaningful alternatives, outstanding issues, run status, provider participation, call count, cost information, and an inspectable exchange log. A stopped run still returns the latest available work; it does not relabel an unresolved answer as consensus.
 
@@ -48,18 +48,19 @@ A final artifact includes the answer/design, assumptions, meaningful alternative
 | Trigger | Action |
 |---|---|
 | Selected reviews contain only minor issues or no issues | Return review pass; retain minor issues |
-| Same material issue ID set in successive review rounds | Stop as stalled; preserve disagreement |
+| Consecutive cycles without accepted substantive progress | Stop as stalled after configurable patience (default 2); preserve all positions |
+| Missing user fact or preference prevents a decision | Return needs_input with specific questions |
 | Maximum review rounds | Stop with unresolved issues |
 | Call, time-admission, estimated cost, or context ceiling | Stop initiating calls and return partial work |
 | Review cannot be parsed or a required model call fails | Report incomplete stage rather than treating silence as approval |
 
-The default is automatic length: no round ceiling, with a 24-call budget. A numeric review-round ceiling remains optional; it never forces the run to use all rounds. A three-provider successful demo needs 11 calls. Limits are configurable. Issue severity is model-assigned and can be wrong; evaluating this classifier is part of the quality work.
+The default is automatic length: no round ceiling, with a 24-call budget. A numeric review-round ceiling remains optional; it never forces the run to use all rounds. A three-provider successful demo needs 17 calls. Limits are configurable. Issue severity is model-assigned and can be wrong; evaluating this classifier is part of the quality work.
 
-Production stopping should eventually combine issue resolution, actual artifact changes, repeat-argument detection, and expected value of another call. A judge's self-reported numeric confidence should not be the sole stop signal. When a disagreement depends on a missing user preference, ask the user once or present conditional options rather than spending more rounds guessing.
+The current facilitator judges semantic progress and cites current-cycle turns; deterministic code rejects exact repeated contributions. Production stopping should further incorporate measured artifact improvements and expected value of another call. Facilitator judgments remain fallible and may come from a participating model. A judge's self-reported numeric confidence should not be the sole stop signal. When a disagreement depends on a missing user preference, ask the user once or present conditional options rather than spending more rounds guessing.
 
 ## Model and effort selection
 
-The prototype uses explicit stage-specific capability scores and provider-native reasoning profiles. It does not assume that a brand is universally best. Proposals/reviews use medium effort, synthesis/revisions use high effort, and blocker responses escalate to high effort. Empty profiles use provider defaults.
+The prototype uses explicit stage-specific capability scores and provider-native reasoning profiles. It does not assume that a brand is universally best. Proposals/reviews use medium effort, synthesis/revisions use high effort, and blocker discussion turns escalate to high effort. Empty profiles use provider defaults.
 
 The next router should classify task type, ambiguity, risk, and decomposition needs. It should select models using measured performance by task and stage, cost, latency, context limits, availability, and provider diversity. Start with a transparent rule table before introducing learned routing. Keep configuration overrides so users can reproduce experiments.
 
@@ -71,12 +72,12 @@ Cheap models are suitable candidates for extracting requirements, deduplicating 
 - Native HTTP request/response adapters for OpenAI Responses, Claude Messages, Gemini generateContent, and standard OpenAI-compatible text Chat Completions.
 - User-owned environment-variable API keys and configurable model registry.
 - Independent proposals across all configured provider groups; bounded concurrency.
-- Structured review, response/counter-response, revision, and re-review.
+- Persistent per-issue discussions with original proposals, participant positions, turn references, progress assessments, revision, and transcript-aware re-review.
 - Rule-based role routing and configurable provider-native effort settings.
 - Call/round/context limits; deadline admission and request socket timeouts.
 - Atomic estimated cost reservations and separately reported known usage cost.
 - Explicit partial-result statuses, preserved issues, event log, JSON and Markdown outputs.
-- Deterministic offline demo and 33 offline tests.
+- Deterministic offline demo and 46 offline tests.
 
 ## What is not implemented or proven
 
@@ -105,7 +106,7 @@ These are planning estimates for one experienced engineer, not commitments. They
 
 | Step | Deliverable | Rough effort |
 |---|---|---|
-| Prototype | This core engine, CLI, adapters, and offline tests | Delivered; updated in v0.2 |
+| Prototype | This core engine, CLI, adapters, and offline tests | Delivered; updated in v0.3 |
 | Live integration | Smoke tests against selected real models; tune token limits and profiles; validate usage accounting | 1–3 days |
 | Evaluation | Initial task set, baselines, blinded comparison harness, first results | 4–7 days plus reviewer time |
 | Reliability | Better issue state, bounded retries, provider fallback, checkpoints/resume, improved config validation | 4–7 days |

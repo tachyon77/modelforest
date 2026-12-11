@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "modelforest"
-version = "0.2.0"
+version = "0.3.0"
 description = "Bounded, multi-provider deliberation for ideas and questions"
 requires-python = ">=3.11"
 dependencies = []

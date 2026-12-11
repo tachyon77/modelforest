@@ -11,7 +11,8 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, asdict
 from pathlib import Path
 
-from .providers import Model, Reply, complete
+from .providers import Model, complete
+from .debate import DebateMixin, PROMPTS
 
 
 BASE = """You contribute to a multi-model decision process. Give conclusions, concise
@@ -28,18 +29,22 @@ TASKS = {
 against this specific draft. Return ONLY JSON: {"issues": [{"title": "short stable title",
 "severity": "blocker|major|minor", "evidence": "concrete defect and consequence",
 "fix": "specific remedy or verification needed"}]}. No markdown outside JSON.
-Reuse an existing issue title when it is the same problem. Blocker = cannot safely or
+For a known issue, include its existing "id" even if you reword its title.
+Read supplied issue threads and competing positions before deciding whether an issue is
+resolved. Reuse an existing issue title when it is the same problem. Blocker = cannot safely or
 correctly proceed; major = materially changes the answer/design; minor = polish or
 reversible preference. Do not invent problems to prolong debate. An empty issues list
 means you found no issues, not that the answer is proven correct. Max 8 issues.""",
-    "respond": "Respond specifically to the active major/blocking objections. Concede and propose a fix, or rebut with checkable evidence. Address opposing responses supplied in the context. Do not repeat settled preferences. Identify what would resolve remaining uncertainty.",
     "revise": "Revise the entire draft using the objections and responses. Return a complete standalone answer, not a change list. Explain material decisions briefly. Preserve unresolved factual questions and meaningful dissent. Do not treat a confident rebuttal as proof.",
 }
+
+TASKS.update(PROMPTS)
 
 
 @dataclass
 class Limits:
     max_rounds: int | None = None
+    stall_patience: int = 2
     max_calls: int = 24
     max_seconds: float = 600
     request_timeout: float = 120
@@ -61,7 +66,7 @@ def validate(models, limits):
         raise ValueError("Provide at least one model, with unique names")
     if limits.max_rounds is not None and (type(limits.max_rounds) is not int or limits.max_rounds < 1):
         raise ValueError("max_rounds must be a positive integer or null for automatic length")
-    for field in ("max_calls", "concurrency", "max_prompt_chars"):
+    for field in ("max_calls", "concurrency", "max_prompt_chars", "stall_patience"):
         if type(getattr(limits, field)) is not int or getattr(limits, field) < 1:
             raise ValueError(f"{field} must be a positive integer")
     for field in ("max_seconds", "request_timeout"):
@@ -104,7 +109,7 @@ def select(models, stage, provider=None, excluded=()):
                                           -(m.rate(1000, 1000) or 0), m.name))
 
 
-def parse_issues(text):
+def parse_issues(text, known_ids=()):
     text = text.strip()
     if text.startswith("```") and text.endswith("```"):
         text = re.sub(r"^```(?:json)?\s*", "", text)[:-3].strip()
@@ -118,13 +123,16 @@ def parse_issues(text):
         if any(not isinstance(issue.get(k), str) or not issue[k].strip() or len(issue[k]) > 6000
                for k in ("title", "evidence", "fix")):
             raise ValueError("Issue requires nonempty title, evidence, fix")
+        explicit_id = issue.get("id")
+        if explicit_id is not None and (not isinstance(explicit_id, str) or explicit_id not in known_ids):
+            raise ValueError("Unknown issue ID")
         normalized = re.sub(r"\W+", " ", issue["title"].lower()).strip()
         issues.append({k: issue[k] for k in ("title", "severity", "evidence", "fix")} |
-                      {"id": hashlib.sha256(normalized.encode()).hexdigest()[:12]})
+                      {"id": explicit_id or hashlib.sha256(normalized.encode()).hexdigest()[:12]})
     return issues
 
 
-class Engine:
+class Engine(DebateMixin):
     def __init__(self, models, limits=None, transport=complete, on_event=None):
         self.models = models
         self.limits = limits or Limits()
@@ -133,6 +141,8 @@ class Engine:
         self.on_event = on_event
         self.lock = threading.Lock()
         self.events = []
+        self.threads = {}
+        self.original_proposals = {}
         self.calls = 0
         self.committed_estimate = 0.0
         self.usage_cost = 0.0
@@ -220,6 +230,7 @@ class Engine:
         proposers = [select(self.models, "propose", provider=p) for p in providers]
         proposals = self.parallel([(m, "propose", {"question": question}, "medium") for m in proposers])
         participating = [m for m, text in zip(proposers, proposals) if text]
+        self.original_proposals = {m.name: text for m, text in zip(proposers, proposals) if text}
         drafts = [{"candidate": f"P{i+1}", "text": text} for i, text in enumerate(proposals) if text]
         warnings = []
         if len(providers) < 2:
@@ -240,19 +251,21 @@ class Engine:
             unused = [m for m in active if m.provider not in {r.provider for r in reviewers}]
             nonchair = [m for m in unused if m.provider != chair.provider]
             reviewers.append(select(nonchair or unused, "review"))
-        history, current, previous_ids = [], [], None
+        history, current = [], []
+        facilitator = select(active, "assess")
         status = "round_limit"
         round_no = 0
         while True:
             round_no += 1
-            context = {"question": question, "draft": draft, "prior_issues": current}
+            context = {"question": question, "draft": draft, "prior_issues": current,
+                       "issue_threads": self.thread_snapshot(), "original_proposals": self.original_proposals}
             reviews = self.parallel([(m, "review", context, "medium") for m in reviewers])
             found, valid_reviews = [], 0
             for reviewer, raw in zip(reviewers, reviews):
                 if raw is None:
                     continue
                 try:
-                    issues = parse_issues(raw)
+                    issues = parse_issues(raw, self.threads)
                     found.extend([issue | {"reviewer": reviewer.name} for issue in issues])
                     valid_reviews += 1
                 except (ValueError, TypeError, KeyError):
@@ -262,40 +275,41 @@ class Engine:
                 current = current + found
                 status = self.stop or "review_incomplete"
                 break
-            current = found
+            # One discussion per issue; retain every review and the strongest severity.
+            merged = {}
+            severity = {"minor": 0, "major": 1, "blocker": 2}
+            for issue in found:
+                old = merged.get(issue["id"])
+                if old is None or severity[issue["severity"]] > severity[old["severity"]]:
+                    merged[issue["id"]] = issue
+            current = list(merged.values())
+            for issue_id, thread in self.threads.items():
+                if issue_id not in merged:
+                    thread["status"] = "review_resolved"
+                elif merged[issue_id]["severity"] == "minor":
+                    thread["status"] = "deferred_minor"
             major = [x for x in current if x["severity"] in {"blocker", "major"}]
             if not major:
                 status = "review_passed" if len(participating) == len(providers) else "review_passed_degraded"
                 break
-            ids = frozenset(x["id"] for x in major)
-            if ids == previous_ids:
-                status = "stalled"
-                break
-            previous_ids = ids
-            # Each revision must get another review before it can pass.
+            # Every revision still requires a fresh review. The review-round cap is
+            # independent of the variable number of turns inside each issue discussion.
             if self.limits.max_rounds is not None and round_no >= self.limits.max_rounds:
                 status = "round_limit"
                 break
-            effort = "high" if any(x["severity"] == "blocker" for x in major) else "medium"
-            defender = select(active, "respond")
-            defense = self.call(defender, "respond", {"question": question, "draft": draft,
-                                "objections": major, "previous_exchange": history[-2:]}, effort)
-            if defense is None:
-                status = self.stop or "response_failed"
-                break
-            challengers = [m for m in active if m.provider != defender.provider]
-            challenge = None
-            if challengers:
-                challenger = select(challengers, "review")
-                challenge = self.call(challenger, "respond", {"question": question, "draft": draft,
-                    "objections": major, "opposing_response": defense,
-                    "instruction": "Check whether the opposing response resolves the objections. Challenge unsupported rebuttals."}, effort)
-                if challenge is None:
-                    status = self.stop or "challenge_failed"
+            outcomes = []
+            for issue in sorted(major, key=lambda x: x["severity"] != "blocker"):
+                outcome = self.discuss(question, draft, issue, participating, facilitator, round_no)
+                outcomes.append(outcome)
+                if outcome != "ready_for_revision":
                     break
-            history[-1]["exchange"] = {"response": defense, "counter_response": challenge}
+            history[-1]["issue_ids"] = [x["id"] for x in major]
+            if outcomes[-1] != "ready_for_revision":
+                status = outcomes[-1]
+                break
             revised = self.call(chair, "revise", {"question": question, "draft": draft,
-                "objections": major, "response": defense, "counter_response": challenge}, "high")
+                "objections": major, "issue_threads": self.thread_snapshot(),
+                "original_proposals": self.original_proposals}, "high")
             if revised is None:
                 status = self.stop or "revision_failed"
                 break
@@ -310,7 +324,10 @@ class Engine:
                          "complete": self.cost_complete,
                          "reserved_estimate_usd": round(self.committed_estimate, 6),
                          "note": "Prices are user-configured. Reservations are estimates, not a billing guarantee."},
-                "events": list(self.events), "limits": asdict(self.limits)}
+                "events": list(self.events), "limits": asdict(self.limits),
+                "schema_version": 2, "issue_threads": self.thread_snapshot(),
+                "original_proposals": dict(self.original_proposals),
+                "questions": [t["question"] for t in self.threads.values() if t["status"] == "needs_input"]}
 
 
 def markdown(result):
@@ -320,6 +337,18 @@ def markdown(result):
         out.append("None recorded. A review pass is not proof of correctness; check the run status.")
     for issue in result["issues"]:
         out.append(f"- **{issue['severity']}: {issue['title']}** — {issue['evidence']} Remedy: {issue['fix']}")
+    if result.get("questions"):
+        out.extend(["", "## Questions needing your input", ""])
+        out.extend(f"- {q}" for q in result["questions"])
+    if result.get("issue_threads"):
+        out.extend(["", "## Discussion outcomes", ""])
+        for thread in result["issue_threads"]:
+            out.append(f"- **{thread['issue']['title']}**: {thread['status']}; {len(thread['turns'])} turns.")
+            if thread["resolution"]:
+                out.append(f"  Proposed resolution: {thread['resolution']}")
+            if thread["assessments"]:
+                out.append(f"  Last assessment: {thread['assessments'][-1]['rationale']}")
+        out.extend(["", "Participant positions and the full issue discussions are retained in result.json."])
     out.extend(["", "## Run details", "", f"Calls: {result['calls']}; elapsed: {result['elapsed_seconds']}s.",
                 f"Known usage cost: ${result['cost']['known_usage_cost_usd']:.6f}; complete: {result['cost']['complete']}.",
                 result["cost"]["note"], ""])

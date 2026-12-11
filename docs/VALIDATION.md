@@ -1,6 +1,7 @@
-# Validation record — v0.2
+# Validation record — v0.3
 
-- `python -m unittest discover -s tests -v`: 33 tests passed.
-- Added checks for automatic length beyond three reviews, explicit round ceilings, call limits in auto mode, and CLI override of a numeric config ceiling.
-- The offline demo uses canned fixtures; it does not establish answer quality.
-- Native provider contracts use fixtures. No paid API calls have been made.
+- `python -m unittest discover -s tests -v`: 46 tests passed.
+- Demonstration: one issue, six participant turns across two cycles, revision and fresh review; 17 simulated calls.
+- Regression checks cover variable-length exchanges, returning speakers' own positions, complete transcripts in review/revision, reopening the same issue, duplicate review issues, repetition protection, configurable stall patience, missing user input, malformed JSON/references and mid-discussion limits.
+- Existing tests cover provider request/response fixtures, routing, cost admission, partial failures, output files and CLI configuration overrides.
+- No live paid API calls or empirical answer-quality evaluation were performed.

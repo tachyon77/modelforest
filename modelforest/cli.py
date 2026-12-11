@@ -33,7 +33,7 @@ def template():
              "scores": {"general": 5}, "max_output_tokens": 8192,
              "profiles": {}, "input_per_million": None, "output_per_million": None},
         ],
-        "limits": {"max_rounds": None, "max_calls": 24, "max_seconds": 600,
+        "limits": {"max_rounds": None, "stall_patience": 2, "max_calls": 24, "max_seconds": 600,
                    "request_timeout": 120, "concurrency": 4, "budget_usd": None},
     }
 
@@ -88,7 +88,7 @@ def main(argv=None):
                     problems.append(f"{m.name}: replace the placeholder model ID")
                 if m.api_key_env and not os.environ.get(m.api_key_env):
                     problems.append(f"{m.name}: missing {m.api_key_env}")
-            for stage in ("propose", "synthesize", "review", "respond"):
+            for stage in ("propose", "synthesize", "review", "assess"):
                 print(f"Preferred {stage}: {select(models, stage).name}")
             for problem in problems:
                 print(problem, file=sys.stderr)
