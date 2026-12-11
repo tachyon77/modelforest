@@ -1,14 +1,33 @@
 # ModelForest
 
-A local, bring-your-own-API-key deliberation engine for software ideas and general questions.
+**Ask several AI models the same question, have them critique and argue with each other, and get back one answer they've worked through together.**
 
-**Version 0.3: working prototype.** Includes a Python API, CLI, four HTTP adapter types, bounded debate, an offline demo, and tests. Native paid endpoints have not been exercised in this delivery. No claim is made that debate improves answer quality; that requires the evaluation described in `docs/DESIGN.md`.
+If you ask ChatGPT or Claude alone, you get one model's first attempt, including its blind spots. ModelForest works more like a small panel of experts:
+
+1. **Everyone answers independently.** Each AI (for example GPT and Claude) answers your question without seeing the others.
+2. **One combined draft.** One model merges the best parts into a single draft.
+3. **Peer review.** The other models review the draft and point out concrete problems, like a missing step, a weak argument, or a wrong assumption.
+4. **Debate.** For each serious problem, the models argue it out over several turns, responding to each other's points. A moderator model decides whether the debate is making progress, has reached a decision, or needs more information from you.
+5. **Revise and re-check.** The draft is rewritten and reviewed again. This repeats until no serious problems remain or a limit you set is reached.
+
+You get the final answer, any disagreements that remain, and the full record of who argued what.
+
+It's useful for questions where a second opinion matters: designing software, weighing a decision, or checking an argument. It runs on your own computer with your own API keys from OpenAI, Anthropic (Claude), Google (Gemini) or any compatible provider, so you pay those providers directly for what you use. In testing, a question took 5 to 15 AI calls and one to three minutes; you can cap calls and estimated spending.
+
+**Version 0.3: working prototype.** Includes a command-line tool, a Python API, an offline demo that needs no keys, and tests. Live runs have been tested with OpenAI and Anthropic models; the Gemini and OpenAI-compatible adapters are covered only by tests with recorded responses. No claim is made that debate improves answer quality; that requires the evaluation described in `docs/DESIGN.md`.
 
 ## Quick start
 
-Requires Python 3.11 or later. No runtime dependencies.
+Requires Python 3.11 or later. No other dependencies.
 
-Unzip this package and enter its `modelforest` directory. You can run it directly without installing:
+Clone the repository and enter its folder. You can run it directly without installing:
+
+```bash
+git clone https://github.com/tachyon77/modelforest.git
+cd modelforest
+```
+
+Try the offline demo:
 
 ```bash
 python -m modelforest run --demo --question "Design a multi-model brainstorming tool" --out demo-run
