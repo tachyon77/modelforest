@@ -3,8 +3,11 @@ __pycache__/
 *.egg-info/
 .venv/
 .env
+keys.txt
 modelforest.json
 runs/
-demo-run/
+*/answer.md
+*/result.json
+*/events.jsonl
 build/
 dist/
