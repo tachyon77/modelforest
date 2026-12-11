@@ -1,0 +1,16 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "modelforest"
+version = "0.2.0"
+description = "Bounded, multi-provider deliberation for ideas and questions"
+requires-python = ">=3.11"
+dependencies = []
+
+[project.scripts]
+modelforest = "modelforest.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["modelforest*"]

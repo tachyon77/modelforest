@@ -1,0 +1,54 @@
+{
+  "models": [
+    {
+      "name": "openai-primary",
+      "provider": "openai",
+      "adapter": "openai",
+      "model": "REPLACE_WITH_MODEL_ID",
+      "api_key_env": "OPENAI_API_KEY",
+      "scores": {
+        "general": 5
+      },
+      "max_output_tokens": 8192,
+      "profiles": {},
+      "input_per_million": null,
+      "output_per_million": null
+    },
+    {
+      "name": "claude-primary",
+      "provider": "anthropic",
+      "adapter": "anthropic",
+      "model": "REPLACE_WITH_MODEL_ID",
+      "api_key_env": "ANTHROPIC_API_KEY",
+      "scores": {
+        "general": 5
+      },
+      "max_output_tokens": 8192,
+      "profiles": {},
+      "input_per_million": null,
+      "output_per_million": null
+    },
+    {
+      "name": "gemini-primary",
+      "provider": "google",
+      "adapter": "gemini",
+      "model": "REPLACE_WITH_MODEL_ID",
+      "api_key_env": "GEMINI_API_KEY",
+      "scores": {
+        "general": 5
+      },
+      "max_output_tokens": 8192,
+      "profiles": {},
+      "input_per_million": null,
+      "output_per_million": null
+    }
+  ],
+  "limits": {
+    "max_rounds": null,
+    "max_calls": 24,
+    "max_seconds": 600,
+    "request_timeout": 120,
+    "concurrency": 4,
+    "budget_usd": null
+  }
+}
